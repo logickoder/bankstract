@@ -2,6 +2,13 @@
 
 Notable changes per release. Pre-1.0. Breaking changes land freely. Called out in the relevant entry.
 
+## Unreleased
+
+### Changed
+
+- **Dependency floors raised.** `click>=8.5.0`, `pdfplumber>=0.11.10`, `pydantic>=2.14.2`. Extras: `pytesseract>=0.3.13`, `Pillow>=13.0.0`, `camelot-py[cv]>=2.0.0`.
+- **pymupdf capped below 2.** pymupdf 2.0 hard-requires onnxruntime, numpy and networkx (about 100 MB) and imports them on load. bankstract uses none of it.
+
 ## 0.18.2 - 2026-10-21
 
 ### Fixed

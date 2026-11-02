@@ -19,16 +19,16 @@ classifiers = [
     "Topic :: Office/Business :: Financial",
 ]
 dependencies = [
-    "click>=8.1",
+    "click>=8.5.0",
     "openpyxl>=3.1.5",
-    "pdfplumber>=0.11",
-    "pydantic>=2.6",
-    "pymupdf>=1.28.2",
+    "pdfplumber>=0.11.10",
+    "pydantic>=2.14.2",
+    "pymupdf>=1.28.2,<2",
 ]
 
 [project.optional-dependencies]
-ocr = ["pytesseract>=0.3.10", "Pillow>=10.0"]
-camelot = ["camelot-py[cv]>=0.11"]
+ocr = ["pytesseract>=0.3.13", "Pillow>=13.0.0"]
+camelot = ["camelot-py[cv]>=2.0.0"]
 
 [project.scripts]
 bankstract = "bankstract.cli:main"
@@ -59,11 +59,11 @@ addopts = "-ra"
 
 [dependency-groups]
 dev = [
-    "build>=1.0",
+    "build>=1.6.1",
     "msoffcrypto-tool>=6.0.0",
-    "pikepdf>=10.9.1",
-    "pre-commit>=4.6.0",
-    "pyright>=1.1.410",
-    "pytest>=8.0",
-    "ruff>=0.5",
+    "pikepdf>=10.17.0",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.3",
 ]
