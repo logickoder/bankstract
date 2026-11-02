@@ -2,7 +2,7 @@
 
 Notable changes per release. Pre-1.0. Breaking changes land freely. Called out in the relevant entry.
 
-## Unreleased
+## 0.18.3 - 2026-11-02
 
 ### Changed
 
