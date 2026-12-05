@@ -2,6 +2,19 @@
 
 Notable changes per release. Pre-1.0. Breaking changes land freely. Called out in the relevant entry.
 
+## 0.18.4 - 2026-12-05
+
+### Fixed
+
+- **palmpay rows with a five-line narration are no longer dropped.** Baseline grouping split the date and amount onto separate rows and both halves were skipped, so debits fell short of the header total. Rows now come from the cell bands the statement draws. A row the parser cannot read raises `LayoutDriftError`.
+- **palmpay narration reads in line order.** Words from wrapped lines no longer interleave, and a row's first line no longer lands on the previous row.
+- **palmpay redaction no longer leaks a name starting with "TO" or "FROM".** The anchor check matched a string prefix, so "Send TOxxx" passed as "Send to". Anchors now match whole words, and transaction rows are redacted by cell band, blank by default.
+
+### Changed
+
+- **palmpay narration keeps every printed token.** Single characters and numbers on wrapped lines (`-`, `2`) were dropped before.
+- **palmpay redaction keeps "Send to" and "Received from" on wrapped rows.** Before, the whole narration was blanked.
+
 ## 0.18.3 - 2026-11-02
 
 ### Changed
