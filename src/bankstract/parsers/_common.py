@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
-from .._layout import Word, from_pdfplumber_words
-from .._pdfplumber import open_doc
+from .._layout import Box, Word, from_pdfplumber_words
+from .._pdfplumber import open_doc, page_rects
 from .._progress import emit
 from .._source import Source, rewind
 from ..schema import EmptyStatementError, EncryptedSourceError
@@ -15,6 +15,8 @@ from ..schema import EmptyStatementError, EncryptedSourceError
 __all__ = [
     "all_pages_text",
     "emit",
+    "Box",
+    "extract_words_and_boxes_per_page",
     "extract_words_per_page",
     "first_page_text",
     "marker_fraction",
@@ -23,16 +25,25 @@ __all__ = [
 ]
 
 
-def extract_words_per_page(source: Source) -> list[list[Word]]:
+def _extract_pages(source: Source, *, boxes: bool) -> list[tuple[list[Word], list[Box]]]:
     rewind(source)
     with open_doc(source) as pdf:
         pages = pdf.pages
         total = len(pages)
-        out: list[list[Word]] = []
+        out: list[tuple[list[Word], list[Box]]] = []
         for i, page in enumerate(pages, 1):
-            out.append(from_pdfplumber_words(page.extract_words()))
+            words = from_pdfplumber_words(page.extract_words())
+            out.append((words, page_rects(page) if boxes else []))
             emit("extract_page", i, total)
         return out
+
+
+def extract_words_per_page(source: Source) -> list[list[Word]]:
+    return [words for words, _ in _extract_pages(source, boxes=False)]
+
+
+def extract_words_and_boxes_per_page(source: Source) -> list[tuple[list[Word], list[Box]]]:
+    return _extract_pages(source, boxes=True)
 
 
 def first_page_text(source: Source) -> str:

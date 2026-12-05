@@ -14,6 +14,7 @@ import pdfplumber as _pdfplumber  # type: ignore[import-untyped]
 from pdfminer.pdfdocument import PDFPasswordIncorrect  # type: ignore[import-untyped]
 from pdfplumber.utils.exceptions import PdfminerException  # type: ignore[import-untyped]
 
+from ._layout import Box, finite_box
 from ._source import Source
 from .schema import EncryptedSourceError
 
@@ -35,3 +36,13 @@ def open_doc(source: Source) -> Any:
         yield pdf
     finally:
         pdf.close()
+
+
+def page_rects(page: Any) -> list[Box]:
+    """Rectangles on `page`. Drops any with a non-finite coordinate."""
+    boxes: list[Box] = []
+    for r in page.rects:
+        box = (float(r["x0"]), float(r["top"]), float(r["x1"]), float(r["bottom"]))
+        if finite_box(box):
+            boxes.append(box)
+    return boxes

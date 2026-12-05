@@ -12,6 +12,7 @@ operate on shapes, not vocabulary. Bank-specific dictionaries
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -48,6 +49,14 @@ def classify(text: str) -> TokenKind:
     if TXID_TOK.fullmatch(text) and any(c.isdigit() for c in text):
         return "alnum"
     return "text"
+
+
+# (x0, top, x1, bottom) of a filled or stroked rectangle.
+Box = tuple[float, float, float, float]
+
+
+def finite_box(box: Box) -> bool:
+    return all(math.isfinite(v) for v in box)
 
 
 def group_by_baseline(words: list[Word], tol: float) -> list[list[Word]]:
