@@ -1,8 +1,8 @@
 """
 PalmPay statement parser.
 
-Uses pdfplumber word extraction with Y-baseline row grouping (shared
-primitives in `bankstract._layout`). PalmPay statements do NOT carry a
+Reads each transaction from its band of filled table cells. Baseline
+grouping reads only the page-1 header totals. PalmPay statements do NOT carry a
 running-balance column; the parser instead reads the header's
 `Total Money In` / `Total Money Out` values into ParseResult.total_credit /
 total_debit so reconciliation falls back to a sum-based check
@@ -17,6 +17,7 @@ from decimal import Decimal
 
 from .._layout import (
     NAIRA_TOK,
+    Box,
     Word,
     classify,
     group_by_baseline,
@@ -26,13 +27,25 @@ from ..schema import LayoutDriftError, ParseResult, StatementMetadata, Transacti
 from . import register
 from ._common import (
     emit,
-    extract_words_per_page,
+    extract_words_and_boxes_per_page,
     first_page_text,
     marker_fraction,
     raise_empty_pdf,
     raise_no_transactions,
 )
 from ._money import mask_account_number, parse_amount
+from ._palmpay_bands import (
+    CELLS_PER_BAND,
+    DATE,
+    MONEY_IN,
+    MONEY_OUT,
+    NARRATION,
+    REFERENCE,
+    Band,
+    has_date,
+    is_column_date,
+    split_bands,
+)
 from .base import Parser
 
 # Structural markers, not brand strings — the brand name doesn't always
@@ -72,56 +85,11 @@ def _extract_totals(
     return (total_in, total_out)
 
 
-def _row_kind(classes: list[str]) -> str:
-    has_date = "date" in classes
-    has_amount = "amount" in classes
-    if has_date and has_amount:
-        return "tx"
-    if has_date or has_amount:
-        return "partial"
-    return "continuation"
-
-
-def _parse_row(row: list[Word]) -> tuple[str, list[str], str, str | None] | None:
-    classes = [classify(w.text) for w in row]
-    try:
-        date_idx = classes.index("date")
-    except ValueError:
-        return None
-    try:
-        amt_idx = next(i for i, c in enumerate(classes) if c == "amount" and i > date_idx)
-    except StopIteration:
-        return None
-
-    # Stitch date + time + AM/PM tokens into one datetime string so the full
-    # PalmPay timestamp survives into Transaction.date.
-    dt_parts = [row[date_idx].text]
-    narration_start = date_idx + 1
-    while narration_start < amt_idx and classes[narration_start] in ("time", "ampm"):
-        dt_parts.append(row[narration_start].text)
-        narration_start += 1
-    datetime_str = " ".join(dt_parts)
-    amount_token = row[amt_idx].text
-    narration_tokens = [w.text for w in row[narration_start:amt_idx]]
-
-    txid = next(
-        (row[i].text for i in range(amt_idx + 1, len(row)) if classes[i] == "alnum"),
-        None,
-    )
-    return datetime_str, narration_tokens, amount_token, txid
-
-
-def _continuation_tokens(row: list[Word]) -> list[str]:
-    classes = [classify(w.text) for w in row]
-    return [row[i].text for i, c in enumerate(classes) if c == "text" and len(row[i].text) > 1]
-
-
 def _build_transaction(
     datetime_str: str,
     narration_tokens: list[str],
     amount_token: str,
     txid: str | None,
-    continuation_tokens: list[str],
 ) -> Transaction:
     # PalmPay row carries full timestamp ("MM/DD/YYYY HH:MM:SS AM/PM").
     # Falls back to date-only when the row lacks time tokens.
@@ -134,7 +102,7 @@ def _build_transaction(
     amount = parse_amount(amount_token)
     debit = -amount if amount < 0 else Decimal("0")
     credit = amount if amount > 0 else Decimal("0")
-    narration = " ".join(narration_tokens + continuation_tokens).strip()
+    narration = " ".join(narration_tokens).strip()
     return Transaction(
         date=parsed_dt,
         narration=narration,
@@ -144,6 +112,54 @@ def _build_transaction(
         reference=txid,
         has_time=has_time,
     )
+
+
+def _drift(page: int, what: str) -> LayoutDriftError:
+    return LayoutDriftError(
+        f"Row on page {page} {what}. "
+        "The statement layout differs from the one the parser knows. "
+        "Report the statement layout so the parser can learn it.",
+        format_version=FORMAT_VERSION,
+    )
+
+
+def _band_transaction(page: int, band: Band) -> Transaction | None:
+    if len(band.cells) != CELLS_PER_BAND:
+        if has_date(band.words):
+            raise _drift(page, f"has {len(band.cells)} cells, not {CELLS_PER_BAND}")
+        return None
+    date_words = band.column(DATE)
+    if not has_date(date_words):
+        # The table header band: column titles, no date.
+        return None
+    amounts = [
+        w.text
+        for col in (MONEY_IN, MONEY_OUT)
+        for w in band.column(col)
+        if classify(w.text) == "amount"
+    ]
+    if len(amounts) != 1:
+        raise _drift(page, f"has {len(amounts)} amounts, not 1")
+    datetime_str = " ".join(w.text for w in date_words)
+    narration = [w.text for w in band.column(NARRATION)]
+    txid = next((w.text for w in band.column(REFERENCE) if classify(w.text) == "alnum"), None)
+    return _build_transaction(datetime_str, narration, amounts[0], txid)
+
+
+def _walk_pages(pages: list[tuple[list[Word], list[Box]]]) -> list[Transaction]:
+    transactions: list[Transaction] = []
+    total_pages = len(pages)
+    for i, (words, boxes) in enumerate(pages, 1):
+        bands, outside = split_bands(words, boxes)
+        stray_dates = sum(1 for w in outside if is_column_date(w))
+        if stray_dates:
+            raise _drift(i, f"has {stray_dates} dates outside any row band")
+        for band in bands:
+            tx = _band_transaction(i, band)
+            if tx is not None:
+                transactions.append(tx)
+        emit("walk_page", i, total_pages)
+    return transactions
 
 
 _NAME_RE = re.compile(r"^Name\s*(.+?)\s*$", re.MULTILINE)
@@ -184,7 +200,8 @@ class PalmPayParser(Parser):
         return marker_fraction(first_page_text(source), HEADER_MARKERS)
 
     def parse(self, source: Source) -> ParseResult:
-        words_per_page = extract_words_per_page(source)
+        pages = extract_words_and_boxes_per_page(source)
+        words_per_page = [words for words, _ in pages]
         if not words_per_page:
             raise_empty_pdf(FORMAT_VERSION)
 
@@ -198,34 +215,7 @@ class PalmPayParser(Parser):
                 format_version=FORMAT_VERSION,
             )
 
-        transactions: list[Transaction] = []
-        pending: tuple[str, list[str], str, str | None] | None = None
-        pending_tail: list[str] = []
-
-        def flush() -> None:
-            nonlocal pending, pending_tail
-            if pending is None:
-                return
-            date_str, narr, amt, txid = pending
-            transactions.append(_build_transaction(date_str, narr, amt, txid, pending_tail))
-            pending = None
-            pending_tail = []
-
-        total_pages = len(words_per_page)
-        for i, page_words in enumerate(words_per_page, 1):
-            for row in group_by_baseline(page_words, ROW_TOL):
-                classes = [classify(w.text) for w in row]
-                kind = _row_kind(classes)
-                if kind == "tx":
-                    flush()
-                    parsed = _parse_row(row)
-                    if parsed is not None:
-                        pending = parsed
-                elif kind == "continuation" and pending is not None:
-                    pending_tail.extend(_continuation_tokens(row))
-            emit("walk_page", i, total_pages)
-        flush()
-
+        transactions = _walk_pages(pages)
         if not transactions:
             raise_no_transactions(
                 format_version=FORMAT_VERSION,

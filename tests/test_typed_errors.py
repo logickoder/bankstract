@@ -89,11 +89,11 @@ def test_empty_pdf_raises_empty_statement_error(tmp_path: Path) -> None:
     # also catch zero-words via their `extract_words_per_page` branch. Use a
     # truly empty PDF stub by encrypting+re-decoding is heavy — instead, force
     # the path by passing a stripped PDF whose page renders zero words.
-    # Easier: monkeypatch extract_words_per_page to return [].
+    # Easier: monkeypatch the palmpay extractor to return [].
     import bankstract.parsers.palmpay as pm
 
-    orig = pm.extract_words_per_page
-    pm.extract_words_per_page = lambda _src: []  # type: ignore[assignment]
+    orig = pm.extract_words_and_boxes_per_page
+    pm.extract_words_and_boxes_per_page = lambda _src: []  # type: ignore[assignment]
     try:
         sample = Path(__file__).parent / "palmpay" / "fixtures" / "sample.pdf"
         with pytest.raises(EmptyStatementError) as info:
@@ -101,7 +101,7 @@ def test_empty_pdf_raises_empty_statement_error(tmp_path: Path) -> None:
         assert info.value.marker_coverage == 0.0
         assert info.value.format_version is not None
     finally:
-        pm.extract_words_per_page = orig  # type: ignore[assignment]
+        pm.extract_words_and_boxes_per_page = orig  # type: ignore[assignment]
 
 
 def test_layout_drift_raises_typed_exception() -> None:
