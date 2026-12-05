@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from bankstract._layout import Word, group_by_baseline
-from bankstract._pymupdf import new_doc, open_doc
+from bankstract._pymupdf import new_doc, open_doc, rect
 from bankstract.redactors import all_redactors, get
 from bankstract.redactors.palmpay import (
     ANCHOR_PHRASES,
@@ -134,3 +134,160 @@ def test_redactor_round_trip_strips_known_pii(tmp_path: Path) -> None:
 
     for kept in ("CashBox", "Interest", "Card", "Payment-WEB", "Send to"):
         assert kept in text, f"{kept!r} missing from redacted output:\n{text}"
+
+
+def test_two_line_narration_name_starting_with_to_is_blanked(tmp_path: Path) -> None:
+    # Offsets copied from a real statement: the second narration line sits
+    # 8 pt below "Send to" at the same x, and the date row sits between them.
+    # Baseline grouping merges all three, and ordering by x puts the second
+    # line's first word right after "Send". A name starting with "TO" then
+    # read as the "Send to" anchor and survived.
+    doc: Any = new_doc()
+    page: Any = doc.new_page()
+    page.insert_text((139, 300.0), "Send to FOO BAR", fontsize=7)
+    page.insert_text((26, 303.7), "11/14/2026 07:11:35 AM", fontsize=7)
+    page.insert_text((371, 304.0), "-30000.00", fontsize=7)
+    page.insert_text((476, 304.0), "033aaaaaaa01", fontsize=7)
+    page.insert_text((139, 308.0), "TOQ", fontsize=7)
+    src = tmp_path / "in.pdf"
+    doc.save(str(src))
+    doc.close()
+
+    out_path = tmp_path / "out.pdf"
+    out_path.write_bytes(get("palmpay").redact(src).data)
+    out: Any = open_doc(out_path)
+    try:
+        text: str = out[0].get_text()
+    finally:
+        out.close()
+
+    for leak in ("TOQ", "FOO", "BAR"):
+        assert leak not in text, f"{leak!r} leaked into redacted output:\n{text}"
+
+
+def test_five_line_narration_split_row_is_blanked(tmp_path: Path) -> None:
+    # Offsets copied from a real statement. Baseline grouping splits this row
+    # into a date half and an amount half. Both must still lose every name.
+    doc: Any = new_doc()
+    page: Any = doc.new_page()
+    page.insert_text((139, 490.0), "Send to FOO", fontsize=7)
+    page.insert_text((139, 498.0), "ACME GYM", fontsize=7)
+    page.insert_text((26, 501.66), "09/12/2026 10:37:13 AM", fontsize=7)
+    page.insert_text((371, 502.0), "-400.00", fontsize=7)
+    page.insert_text((476, 502.0), "033aaaaaaa0a", fontsize=7)
+    page.insert_text((139, 506.0), "LIMITED - BAR", fontsize=7)
+    page.insert_text((139, 514.0), "QUUX", fontsize=7)
+    src = tmp_path / "in.pdf"
+    doc.save(str(src))
+    doc.close()
+
+    out_path = tmp_path / "out.pdf"
+    out_path.write_bytes(get("palmpay").redact(src).data)
+    out: Any = open_doc(out_path)
+    try:
+        text: str = out[0].get_text()
+    finally:
+        out.close()
+
+    for leak in ("FOO", "ACME", "GYM", "LIMITED", "BAR", "QUUX"):
+        assert leak not in text, f"{leak!r} leaked into redacted output:\n{text}"
+
+
+_EDGES = (0.0, 24.0, 137.0, 250.0, 369.0, 474.0, 571.0, 595.0)
+
+
+def _draw_band(page: Any, top: float, bottom: float) -> None:
+    for x0, x1 in zip(_EDGES, _EDGES[1:], strict=False):
+        page.draw_rect(rect(x0, top, x1, bottom), color=None, fill=(1, 1, 1))
+
+
+def test_band_rows_keep_anchor_and_blank_names(tmp_path: Path) -> None:
+    # Statement-like page with drawn cell bands: a two-line row whose second
+    # line starts with "TO", and a five-line row baseline grouping splits.
+    # Fontsize 6 keeps word boxes inside the 8 pt line pitch, as on a real
+    # statement. At 7 they overlap and blanking one line clips the next.
+    doc: Any = new_doc()
+    page: Any = doc.new_page()
+    _draw_band(page, 160.0, 185.0)
+    page.insert_text((139, 175.5), "Send to FOO BAR", fontsize=6)
+    page.insert_text((26, 179.2), "11/14/2026 07:11:35 AM", fontsize=6)
+    page.insert_text((371, 179.5), "-30000.00", fontsize=6)
+    page.insert_text((476, 179.5), "033aaaaaaa01", fontsize=6)
+    page.insert_text((139, 183.5), "TOQ", fontsize=6)
+    _draw_band(page, 486.0, 522.0)
+    page.insert_text((139, 498.0), "Send to", fontsize=6)
+    page.insert_text((139, 506.0), "ACME GYM", fontsize=6)
+    page.insert_text((26, 509.66), "09/12/2026 10:37:13 AM", fontsize=6)
+    page.insert_text((371, 510.0), "-400.00", fontsize=6)
+    page.insert_text((476, 510.0), "033aaaaaaa0a", fontsize=6)
+    page.insert_text((139, 514.0), "LIMITED - BAR", fontsize=6)
+    page.insert_text((139, 522.0), "QUUX", fontsize=6)
+    src = tmp_path / "in.pdf"
+    doc.save(str(src))
+    doc.close()
+
+    out_path = tmp_path / "out.pdf"
+    out_path.write_bytes(get("palmpay").redact(src).data)
+    out: Any = open_doc(out_path)
+    try:
+        text: str = out[0].get_text()
+    finally:
+        out.close()
+
+    for leak in ("TOQ", "FOO", "BAR", "ACME", "GYM", "LIMITED", "QUUX", "033aaaaaaa0"):
+        assert leak not in text, f"{leak!r} leaked into redacted output:\n{text}"
+    assert text.count("Send to") == 2, text
+
+
+def test_band_blanks_text_outside_narration(tmp_path: Path) -> None:
+    doc: Any = new_doc()
+    page: Any = doc.new_page()
+    _draw_band(page, 160.0, 185.0)
+    page.insert_text((139, 175.5), "CashBox Interest", fontsize=6)
+    page.insert_text((26, 175.2), "11/14/2026 07:11:35 AM", fontsize=6)
+    page.insert_text((252, 175.5), "+3.79", fontsize=6)
+    page.insert_text((371, 175.5), "FOO", fontsize=6)
+    page.insert_text((476, 175.5), "033aaaaaaa01", fontsize=6)
+    page.insert_text((575, 175.5), "BAR", fontsize=6)
+    src = tmp_path / "in.pdf"
+    doc.save(str(src))
+    doc.close()
+
+    out_path = tmp_path / "out.pdf"
+    out_path.write_bytes(get("palmpay").redact(src).data)
+    out: Any = open_doc(out_path)
+    try:
+        text: str = out[0].get_text()
+    finally:
+        out.close()
+
+    for leak in ("FOO", "BAR"):
+        assert leak not in text, f"{leak!r} leaked into redacted output:\n{text}"
+    for kept in ("CashBox", "Interest", "11/14/2026", "+3.79"):
+        assert kept in text, f"{kept!r} missing from redacted output:\n{text}"
+
+
+def test_overlapping_bands_fall_back_and_blank(tmp_path: Path) -> None:
+    doc: Any = new_doc()
+    page: Any = doc.new_page()
+    _draw_band(page, 150.0, 200.0)
+    _draw_band(page, 160.0, 185.0)
+    page.insert_text((139, 175.5), "Send to FOO", fontsize=6)
+    page.insert_text((26, 175.2), "11/14/2026 07:11:35 AM", fontsize=6)
+    page.insert_text((371, 175.5), "-30000.00", fontsize=6)
+    page.insert_text((476, 175.5), "033aaaaaaa01", fontsize=6)
+    page.insert_text((575, 175.5), "BAR", fontsize=6)
+    src = tmp_path / "in.pdf"
+    doc.save(str(src))
+    doc.close()
+
+    out_path = tmp_path / "out.pdf"
+    out_path.write_bytes(get("palmpay").redact(src).data)
+    out: Any = open_doc(out_path)
+    try:
+        text: str = out[0].get_text()
+    finally:
+        out.close()
+
+    for leak in ("FOO", "BAR", "033aaaaaaa01"):
+        assert leak not in text, f"{leak!r} leaked into redacted output:\n{text}"

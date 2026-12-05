@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pymupdf as _pymupdf  # type: ignore[import-untyped]
 
+from ._layout import Box, finite_box
 from ._source import Source, read_bytes, rewind
 
 # cast bypasses pyright's reportAttributeAccessIssue since pymupdf has no stubs.
@@ -36,6 +37,21 @@ def open_doc(source: Source) -> Any:
 
 def rect(x0: float, y0: float, x1: float, y1: float) -> Any:
     return _pymupdf.Rect(x0, y0, x1, y1)
+
+
+def page_rects(page: Any) -> list[Box]:
+    """Rectangles drawn on `page`, as (x0, top, x1, bottom). Drops any with a
+    non-finite coordinate."""
+    boxes: list[Box] = []
+    for path in page.get_drawings():
+        for item in path["items"]:
+            if item[0] != "re":
+                continue
+            r = item[1]
+            box = (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+            if finite_box(box):
+                boxes.append(box)
+    return boxes
 
 
 def new_doc() -> Any:
